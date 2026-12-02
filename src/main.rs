@@ -35,7 +35,30 @@ const ID_TRAY_SHOW_TITLE: u32 = 1003;
 const ID_TRAY_CURRENT_MONITOR: u32 = 1004;
 const ID_TRAY_STARTUP: u32 = 1005;
 
+fn parse_startup_cli_arg<I, S>(args: I) -> Option<bool>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    for arg in args {
+        match arg.as_ref() {
+            "--enable-startup" => return Some(true),
+            "--disable-startup" => return Some(false),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn main() {
+    if let Some(enabled) = parse_startup_cli_arg(std::env::args().skip(1)) {
+        let mut config = Config::load_or_create();
+        config.run_on_startup = enabled;
+        let _ = config.save();
+        let _ = startup::sync(enabled);
+        return;
+    }
+
     unsafe {
         // Use per-monitor-v2 DPI awareness so GetWindowRect, monitor metrics,
         // and WH_MOUSE_LL's physical cursor coordinates share one coordinate space.
@@ -328,5 +351,18 @@ pub fn handle_command(hwnd: HWND, id: u32) {
             let _ = DestroyWindow(hwnd);
         },
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_startup_cli_arg;
+
+    #[test]
+    fn parses_startup_cli_flags() {
+        assert_eq!(parse_startup_cli_arg(["--enable-startup"]), Some(true));
+        assert_eq!(parse_startup_cli_arg(["--disable-startup"]), Some(false));
+        assert_eq!(parse_startup_cli_arg(["--other"]), None);
+        assert_eq!(parse_startup_cli_arg::<_, &str>([]), None);
     }
 }

@@ -2,7 +2,7 @@ name: Build Artifacts
 
 on:
   push:
-    branches: ["*"]
+    branches: ["**"]
 
 permissions:
   contents: read
@@ -21,8 +21,36 @@ jobs:
       - name: Build hyperswitch
         run: cargo build --release
 
-      - name: Upload hyperswitch artifact
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $cargoToml = Get-Content -Raw Cargo.toml
+          if ($cargoToml -notmatch '(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"') {
+            throw 'Could not read [package] version from Cargo.toml.'
+          }
+          $version = $Matches[1]
+          $icon = Get-ChildItem -Path target/release/build -Filter icon.ico -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          }
+          if (-not (Test-Path $iscc)) {
+            throw 'Inno Setup (iscc) not found.'
+          }
+          $isccArgs = @("/DMyAppVersion=$version")
+          if ($icon) {
+            $isccArgs += "/DMyAppIcon=$icon"
+          }
+          $isccArgs += "installer/hyperswitch.iss"
+          & $iscc @isccArgs
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Upload hyperswitch installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: hyperswitch-windows
-          path: target/release/hyperswitch.exe
+          name: hyperswitch-windows-setup
+          path: dist/hyperswitch-setup.exe
