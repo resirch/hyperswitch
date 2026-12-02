@@ -70,6 +70,8 @@ fn main() {
             windows: Vec::new(),
             selected: 0,
             pending_commit: None,
+            previous_foreground: None,
+            restore_previous_on_hide: false,
             config,
             recent_hwnds: Vec::new(),
             refreshing: false,
@@ -279,7 +281,7 @@ pub fn show_tray_menu(hwnd: HWND) {
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
 
-        // Required so the menu dismisses correctly for a NOACTIVATE window.
+        // Required by Win32 so TrackPopupMenu dismisses properly on outside clicks.
         let _ = SetForegroundWindow(hwnd);
         let _ = TrackPopupMenu(
             menu,
