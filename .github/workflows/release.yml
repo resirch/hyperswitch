@@ -2,7 +2,7 @@ name: Build Artifacts
 
 on:
   push:
-    branches: ["*"]
+    branches: ["**"]
 
 permissions:
   contents: read
