@@ -41,6 +41,12 @@ pub struct AppState {
     pub selected: usize,
     /// Target window captured when a commit is triggered (consumed by WM_HS_COMMIT).
     pub pending_commit: Option<HWND>,
+    /// Window that held foreground focus right before the overlay opened, so
+    /// cancelling the overlay can return focus to it cleanly.
+    pub previous_foreground: Option<HWND>,
+    /// True when hiding the overlay should restore focus to `previous_foreground`
+    /// (explicit cancel via Escape/outside click/right-click, not another hotkey).
+    pub restore_previous_on_hide: bool,
     pub config: Config,
 
     /// Most-recently-used window order (front = most recent foreground).
