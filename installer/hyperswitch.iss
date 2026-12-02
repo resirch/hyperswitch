@@ -43,7 +43,7 @@ Name: "{autodesktop}\Hyperswitch"; Filename: "{app}\hyperswitch.exe"; Tasks: des
 [Run]
 Filename: "{app}\hyperswitch.exe"; Parameters: "--enable-startup"; Flags: runhidden waituntilterminated; Tasks: autostart
 Filename: "{app}\hyperswitch.exe"; Parameters: "--disable-startup"; Flags: runhidden waituntilterminated; Tasks: not autostart
-Filename: "{app}\hyperswitch.exe"; Description: "{cm:LaunchProgram,Hyperswitch}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\hyperswitch.exe"; Description: "{cm:LaunchProgram,Hyperswitch}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
 Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Hyperswitch"" /F"; Flags: runhidden; RunOnceId: "RemoveHyperswitchStartupTask"
