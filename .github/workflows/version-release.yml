@@ -82,6 +82,31 @@ jobs:
         if: steps.version.outputs.should_release == 'true'
         run: cargo build --release
 
+      - name: Build Windows installer
+        if: steps.version.outputs.should_release == 'true'
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $icon = Get-ChildItem -Path target/release/build -Filter icon.ico -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          }
+          if (-not (Test-Path $iscc)) {
+            throw 'Inno Setup (iscc) not found.'
+          }
+          $isccArgs = @("/DMyAppVersion=$version")
+          if ($icon) {
+            $isccArgs += "/DMyAppIcon=$icon"
+          }
+          $isccArgs += "installer/hyperswitch.iss"
+          & $iscc @isccArgs
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
       - name: Create GitHub release
         if: steps.version.outputs.should_release == 'true'
         env:
@@ -89,7 +114,7 @@ jobs:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
         shell: pwsh
         run: |
-          gh release create $env:RELEASE_TAG target/release/hyperswitch.exe `
+          gh release create $env:RELEASE_TAG dist/hyperswitch-setup.exe `
             --title $env:RELEASE_TAG `
             --generate-notes `
             --latest `
