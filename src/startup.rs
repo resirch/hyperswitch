@@ -1,8 +1,10 @@
 use std::io;
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
 const TASK_NAME: &str = "Hyperswitch";
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Create or remove the logon scheduled task so it matches `enabled`.
 pub fn sync(enabled: bool) -> io::Result<()> {
@@ -22,6 +24,7 @@ pub fn sync(enabled: bool) -> io::Result<()> {
 pub fn is_enabled() -> io::Result<bool> {
     Ok(Command::new("schtasks")
         .args(["/Query", "/TN", TASK_NAME])
+        .creation_flags(CREATE_NO_WINDOW)
         .status()?
         .success())
 }
@@ -42,6 +45,7 @@ fn enable() -> io::Result<()> {
             "HIGHEST",
             "/F",
         ])
+        .creation_flags(CREATE_NO_WINDOW)
         .status()?
         .success();
     if ok {
@@ -54,6 +58,7 @@ fn enable() -> io::Result<()> {
 fn disable() -> io::Result<()> {
     let ok = Command::new("schtasks")
         .args(["/Delete", "/TN", TASK_NAME, "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
         .status()?
         .success();
     if ok {
