@@ -8,7 +8,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::focus::focus_window;
+use crate::focus::{self, focus_window};
 use crate::hook;
 use crate::icon_draw;
 use crate::input;
@@ -147,11 +147,16 @@ pub fn register_class() -> windows::core::Result<()> {
 }
 
 /// Create the (initially hidden) overlay window.
+///
+/// Intentionally omits `WS_EX_NOACTIVATE` so showing the overlay can take
+/// foreground activation away from fullscreen / FPS games, causing them to
+/// release per-frame cursor recentering (`SetCursorPos`), clipping, and raw
+/// mouse capture while the switcher is open.
 pub fn create_overlay() -> windows::core::Result<HWND> {
     unsafe {
         let hinstance = GetModuleHandleW(None)?;
         let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
             CLASS_NAME,
             w!("Hyperswitch"),
             WS_POPUP,
@@ -579,19 +584,67 @@ fn check_visible_and_modifiers() -> OverlayCheck {
 
 unsafe fn hide_overlay(hwnd: HWND) {
     let _ = KillTimer(Some(hwnd), TIMER_MOD_CHECK);
-    let _ = ShowWindow(hwnd, SW_HIDE);
+    input::release_overlay_cursor(hwnd);
+    let restore_target = state::with(|st| {
+        let prev = st.previous_foreground.take();
+        let should_restore = std::mem::replace(&mut st.restore_previous_on_hide, false);
+        if should_restore {
+            prev
+        } else {
+            None
+        }
+    })
+    .flatten();
+
+    let was_foreground = GetForegroundWindow() == hwnd;
+    let valid_restore = restore_target.filter(|&prev| {
+        !prev.0.is_null()
+            && prev != hwnd
+            && IsWindow(Some(prev)).as_bool()
+            && IsWindowVisible(prev).as_bool()
+    });
+
+    if let Some(prev) = valid_restore {
+        if GetForegroundWindow() == prev {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        } else if was_foreground && !IsIconic(prev).as_bool() {
+            // Hand foreground focus back cleanly while our overlay still holds
+            // foreground rights, then hide the overlay.
+            focus_window(prev);
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        } else {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            if was_foreground || IsIconic(prev).as_bool() {
+                focus_window(prev);
+            }
+        }
+    } else {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
 }
 
 unsafe fn commit_pending(hwnd: HWND) {
     let _ = KillTimer(Some(hwnd), TIMER_MOD_CHECK);
+    input::release_overlay_cursor(hwnd);
     let target = state::with(|st| {
         st.visible = false;
+        st.previous_foreground = None;
+        st.restore_previous_on_hide = false;
         st.pending_commit.take()
     })
     .flatten();
-    let _ = ShowWindow(hwnd, SW_HIDE);
+
+    let was_foreground = GetForegroundWindow() == hwnd;
     if let Some(target) = target {
-        focus_window(target);
+        if was_foreground && IsWindow(Some(target)).as_bool() && !IsIconic(target).as_bool() {
+            focus_window(target);
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        } else {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            focus_window(target);
+        }
+    } else {
+        let _ = ShowWindow(hwnd, SW_HIDE);
     }
 }
 
@@ -610,6 +663,7 @@ unsafe fn update_visible_overlay(hwnd: HWND) {
         state::with(|st| {
             st.pending_commit = None;
             st.visible = false;
+            st.restore_previous_on_hide = true;
         });
         hide_overlay(hwnd);
         return;
@@ -631,11 +685,13 @@ unsafe fn update_visible_overlay(hwnd: HWND) {
         state::with(|st| {
             st.pending_commit = None;
             st.visible = false;
+            st.restore_previous_on_hide = true;
         });
         hide_overlay(hwnd);
     } else {
-        input::unlock_cursor();
+        let prev_fg = state::with(|st| st.previous_foreground).flatten();
         input::raise_overlay(hwnd);
+        input::maintain_overlay_cursor(hwnd, prev_fg);
     }
 }
 
@@ -650,6 +706,48 @@ pub extern "system" fn wnd_proc(
             WM_PAINT => {
                 // Content is supplied via UpdateLayeredWindow; just validate.
                 let _ = ValidateRect(Some(hwnd), None);
+                LRESULT(0)
+            }
+            WM_SETCURSOR => {
+                input::set_arrow_cursor();
+                LRESULT(1)
+            }
+            WM_MOUSEMOVE => {
+                if state::try_with(|st| st.visible).unwrap_or(false) {
+                    input::set_arrow_cursor();
+                }
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => LRESULT(0),
+            WM_KEYDOWN
+            | WM_KEYUP
+            | WM_SYSKEYDOWN
+            | WM_SYSKEYUP
+            | WM_CHAR
+            | WM_SYSCHAR
+            | WM_DEADCHAR
+            | WM_SYSDEADCHAR => {
+                // Swallow key/syskey messages delivered while the overlay is
+                // foreground so DefWindowProc never beeps or enters menu mode.
+                LRESULT(0)
+            }
+            WM_SYSCOMMAND => {
+                let cmd = (wparam.0 & 0xFFF0) as u32;
+                if cmd == SC_KEYMENU || cmd == SC_CLOSE {
+                    LRESULT(0)
+                } else {
+                    DefWindowProcW(hwnd, msg, wparam, lparam)
+                }
+            }
+            WM_CLOSE => {
+                // Never exit Hyperswitch from an accidental Alt+F4 while the
+                // overlay is foreground; just dismiss the overlay.
+                state::with(|st| {
+                    st.pending_commit = None;
+                    st.visible = false;
+                    st.restore_previous_on_hide = true;
+                });
+                hide_overlay(hwnd);
                 LRESULT(0)
             }
             state::WM_HS_INIT => {
@@ -692,12 +790,14 @@ pub extern "system" fn wnd_proc(
                     state::with(|st| {
                         st.pending_commit = None;
                         st.visible = false;
+                        st.restore_previous_on_hide = false;
                     });
                     hide_overlay(hwnd);
                     return LRESULT(0);
                 }
 
-                // Size, paint, unlock cursor, raise above fullscreen, then show.
+                // Size, paint, show, activate, raise above fullscreen, and
+                // unlock/capture the cursor so games release mouse locks.
                 let hmon = crate::windows_enum::cursor_monitor();
                 position_overlay_on_monitor(hwnd, hmon);
                 let ok = render_layered(hwnd);
@@ -715,12 +815,14 @@ pub extern "system" fn wnd_proc(
                     state::with(|st| {
                         st.pending_commit = None;
                         st.visible = false;
+                        st.restore_previous_on_hide = false;
                     });
                     hide_overlay(hwnd);
                 } else {
-                    input::unlock_cursor();
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    focus::activate_overlay(hwnd);
                     input::raise_overlay(hwnd);
-                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    input::unlock_cursor_for_overlay(hwnd);
                     let _ = SetTimer(Some(hwnd), TIMER_MOD_CHECK, MOD_CHECK_INTERVAL_MS, None);
                 }
                 LRESULT(0)
@@ -730,7 +832,9 @@ pub extern "system" fn wnd_proc(
                 LRESULT(0)
             }
             state::WM_HS_HIDE => {
-                hide_overlay(hwnd);
+                if !state::with(|st| st.visible).unwrap_or(false) {
+                    hide_overlay(hwnd);
+                }
                 LRESULT(0)
             }
             state::WM_HS_COMMIT => {
@@ -743,7 +847,10 @@ pub extern "system" fn wnd_proc(
                     OverlayCheck::Skip => {
                         let _ = KillTimer(Some(hwnd), TIMER_MOD_CHECK);
                     }
-                    OverlayCheck::Continue => {}
+                    OverlayCheck::Continue => {
+                        let prev_fg = state::with(|st| st.previous_foreground).flatten();
+                        input::maintain_overlay_cursor(hwnd, prev_fg);
+                    }
                 }
                 LRESULT(0)
             }
@@ -762,6 +869,7 @@ pub extern "system" fn wnd_proc(
             }
             WM_DESTROY => {
                 let _ = KillTimer(Some(hwnd), TIMER_MOD_CHECK);
+                input::release_overlay_cursor(hwnd);
                 PostQuitMessage(0);
                 LRESULT(0)
             }

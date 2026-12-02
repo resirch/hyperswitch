@@ -94,10 +94,12 @@ fn handle_mouse(msg: u32, pt: POINT) -> bool {
                     st.selected = idx;
                     st.pending_commit = st.windows.get(idx).map(|w| w.hwnd);
                     st.visible = false;
+                    st.restore_previous_on_hide = false;
                     post(overlay, state::WM_HS_COMMIT);
                 } else {
                     st.pending_commit = None;
                     st.visible = false;
+                    st.restore_previous_on_hide = true;
                     post(overlay, state::WM_HS_HIDE);
                 }
                 true
@@ -106,10 +108,15 @@ fn handle_mouse(msg: u32, pt: POINT) -> bool {
                 // Any right click cancels.
                 st.pending_commit = None;
                 st.visible = false;
+                st.restore_previous_on_hide = true;
                 post(overlay, state::WM_HS_HIDE);
                 true
             }
             WM_MOUSEMOVE => {
+                // Keep the cursor free if a background game frame re-clipped it.
+                unsafe {
+                    input::ensure_cursor_unclipped();
+                }
                 // Hover-to-select. Never swallow movement so the cursor keeps
                 // moving normally; commit still happens on modifier release.
                 if let Some(idx) = hit {
@@ -125,6 +132,9 @@ fn handle_mouse(msg: u32, pt: POINT) -> bool {
                     let removed = st.windows[idx].clone();
                     let target = removed.hwnd;
                     close_window(target);
+                    if st.previous_foreground.map(|h| h.0) == Some(target.0) {
+                        st.previous_foreground = None;
+                    }
                     st.windows.remove(idx);
                     st.all_windows.retain(|w| w.hwnd.0 != target.0);
                     st.release_window_icon(&removed);
@@ -132,6 +142,7 @@ fn handle_mouse(msg: u32, pt: POINT) -> bool {
                     if st.windows.is_empty() {
                         st.pending_commit = None;
                         st.visible = false;
+                        st.restore_previous_on_hide = true;
                         post(overlay, state::WM_HS_HIDE);
                     } else {
                         if st.selected > idx {
@@ -147,6 +158,7 @@ fn handle_mouse(msg: u32, pt: POINT) -> bool {
                 } else {
                     st.pending_commit = None;
                     st.visible = false;
+                    st.restore_previous_on_hide = true;
                     post(overlay, state::WM_HS_HIDE);
                 }
                 true
@@ -177,6 +189,12 @@ fn handle_key(vk: u32, is_down: bool, is_up: bool) -> bool {
                     if windows_enum::is_switchable_window(fg) {
                         st.touch_recent(fg);
                     }
+                    st.previous_foreground = if !fg.0.is_null() && fg != overlay {
+                        Some(fg)
+                    } else {
+                        None
+                    };
+                    st.restore_previous_on_hide = false;
                     // Keep WH_KEYBOARD_LL fast (<1ms): use the cached MRU list
                     // immediately and let WM_HS_SHOW refresh asynchronously off
                     // the hook path.
@@ -226,6 +244,7 @@ fn handle_key(vk: u32, is_down: bool, is_up: bool) -> bool {
                 VK_ESCAPE => {
                     st.pending_commit = None;
                     st.visible = false;
+                    st.restore_previous_on_hide = true;
                     post(overlay, state::WM_HS_HIDE);
                 }
                 _ => swallow = false,
@@ -240,6 +259,7 @@ fn handle_key(vk: u32, is_down: bool, is_up: bool) -> bool {
         if st.visible && is_down && should_cancel_on_other_key(st, vk, cycle) {
             st.pending_commit = None;
             st.visible = false;
+            st.restore_previous_on_hide = false;
             post(overlay, state::WM_HS_HIDE);
             return false;
         }
@@ -422,6 +442,8 @@ mod tests {
             windows: Vec::new(),
             selected: 0,
             pending_commit: None,
+            previous_foreground: None,
+            restore_previous_on_hide: false,
             config: Config::default(),
             recent_hwnds: Vec::new(),
             refreshing: false,

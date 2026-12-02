@@ -105,12 +105,16 @@ extern "system" fn win_event_proc(
                     let removed = st.all_windows.remove(pos);
                     st.release_window_icon(&removed);
                 }
+                if st.previous_foreground.map(|h| h.0) == Some(hwnd.0) {
+                    st.previous_foreground = None;
+                }
                 st.recent_hwnds.retain(|h| h.0 != hwnd.0);
                 if st.visible {
                     st.apply_display_filter();
                     if st.windows.is_empty() {
                         st.pending_commit = None;
                         st.visible = false;
+                        st.restore_previous_on_hide = true;
                         unsafe {
                             let _ = PostMessageW(
                                 Some(st.overlay),
