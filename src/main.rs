@@ -5,6 +5,7 @@ mod focus;
 mod hook;
 mod icon_draw;
 mod input;
+mod network_icon;
 mod overlay;
 mod startup;
 mod state;
