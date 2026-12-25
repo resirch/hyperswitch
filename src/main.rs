@@ -89,34 +89,7 @@ fn main() {
         };
         set_window_icons(hwnd);
 
-        state::init(AppState {
-            overlay: hwnd,
-            overlay_dpi: 96,
-            visible: false,
-            all_windows: Vec::new(),
-            windows: Vec::new(),
-            selected: 0,
-            pending_commit: None,
-            previous_foreground: None,
-            restore_previous_on_hide: false,
-            config,
-            recent_hwnds: Vec::new(),
-            refreshing: false,
-            refresh_pending: false,
-            rendering: false,
-            stale_icons: Vec::new(),
-            lctrl: false,
-            rctrl: false,
-            gctrl: false,
-            lalt: false,
-            ralt: false,
-            galt: false,
-            lwin: false,
-            rwin: false,
-            lshift: false,
-            rshift: false,
-            gshift: false,
-        });
+        state::init(AppState::new(hwnd, config));
 
         if hook::install().is_err() {
             return;
@@ -133,7 +106,7 @@ fn main() {
                 st.touch_recent(fg);
             }
         });
-        let _ = PostMessageW(Some(hwnd), state::WM_HS_INIT, WPARAM(0), LPARAM(0));
+        let _ = PostMessageW(Some(hwnd), state::WM_HS_REFRESH, WPARAM(0), LPARAM(0));
 
         add_tray_icon(hwnd);
         updater::spawn_update_check(auto_check_updates);
@@ -165,43 +138,16 @@ pub fn load_app_icon(cx: i32, cy: i32) -> HICON {
             Err(_) => return LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
         };
 
-        let try_image = |w: i32, h: i32, flags: IMAGE_FLAGS| -> Option<HICON> {
-            LoadImageW(
-                Some(hinstance.into()),
-                APP_ICON_ID,
-                IMAGE_ICON,
-                w,
-                h,
-                flags,
-            )
-            .ok()
-            .filter(|handle| !handle.0.is_null())
-            .map(|handle| HICON(handle.0))
-        };
-
-        if cx > 0 && cy > 0 {
-            if let Some(icon) = try_image(cx, cy, LR_DEFAULTCOLOR) {
-                return icon;
-            }
-        }
-
-        if let Some(icon) = try_image(0, 0, LR_DEFAULTCOLOR | LR_DEFAULTSIZE) {
-            return icon;
-        }
-
-        for size in [256i32, 128, 64, 48, 32, 16] {
-            if let Some(icon) = try_image(size, size, LR_DEFAULTCOLOR) {
-                return icon;
-            }
-        }
-
-        if let Ok(icon) = LoadIconW(Some(hinstance.into()), APP_ICON_ID) {
-            if !icon.0.is_null() {
-                return icon;
-            }
-        }
-
-        LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
+        LoadImageW(
+            Some(hinstance.into()),
+            APP_ICON_ID,
+            IMAGE_ICON,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
+        )
+        .map(|handle| HICON(handle.0))
+        .unwrap_or_else(|_| LoadIconW(None, IDI_APPLICATION).unwrap_or_default())
     }
 }
 

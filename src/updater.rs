@@ -76,7 +76,7 @@ fn maybe_prompt_for_update() -> Option<()> {
 }
 
 fn check_for_update() -> Option<AvailableUpdate> {
-    let body = fetch_latest_release_json()?;
+    let body = fetch_github_json(GITHUB_RELEASE_PATH)?;
     let release: GitHubRelease = serde_json::from_slice(&body).ok()?;
     let version = newer_release_version(&release.tag_name, CURRENT_VERSION)?;
 
@@ -88,10 +88,6 @@ fn check_for_update() -> Option<AvailableUpdate> {
         version,
         html_url: release.html_url,
     })
-}
-
-fn fetch_latest_release_json() -> Option<Vec<u8>> {
-    fetch_github_json(GITHUB_RELEASE_PATH)
 }
 
 fn fetch_github_json(path: PCWSTR) -> Option<Vec<u8>> {

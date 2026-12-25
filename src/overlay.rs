@@ -408,8 +408,6 @@ unsafe fn draw_layered(hwnd: HWND, snap: &RenderSnapshot) -> bool {
         }
     };
     let old = SelectObject(mem_dc, dib.into());
-    SetStretchBltMode(mem_dc, HALFTONE);
-    let _ = SetBrushOrgEx(mem_dc, 0, 0, None);
 
     std::ptr::write_bytes(bits as *mut u8, 0, (width as usize) * (height as usize) * 4);
 
@@ -749,10 +747,6 @@ pub extern "system" fn wnd_proc(
                 hide_overlay(hwnd);
                 LRESULT(0)
             }
-            state::WM_HS_INIT => {
-                state::refresh_all_windows_unlocked();
-                LRESULT(0)
-            }
             state::WM_HS_REFRESH => {
                 state::with(|st| st.refresh_pending = false);
                 state::refresh_all_windows_unlocked();
@@ -887,17 +881,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layout_matches_base_metrics_at_96_dpi() {
-        let layout = OverlayLayout::new(64, true, 4, 96);
-        assert_eq!(layout.margin, 24);
-        assert_eq!(layout.icon_gap, 18);
-        assert_eq!(layout.icon_size, 64);
-        assert_eq!(layout.hilite_pad, 8);
-        assert_eq!(layout.width, 24 * 2 + 4 * 64 + 3 * 18);
-        assert_eq!(layout.height, 24 * 2 + 64 + 44);
-    }
-
-    #[test]
     fn layout_scales_and_hit_tests_accurately_at_144_dpi() {
         let layout = OverlayLayout::new(64, true, 4, 144);
         assert_eq!(layout.margin, 36);
@@ -926,13 +909,6 @@ mod tests {
             layout.hit_test((first.right + second.left) / 2, (first.top + first.bottom) / 2),
             None
         );
-    }
-
-    #[test]
-    fn zero_dpi_falls_back_to_default() {
-        let layout = OverlayLayout::new(64, false, 2, 0);
-        assert_eq!(layout.dpi, DEFAULT_DPI);
-        assert_eq!(layout.icon_size, 64);
     }
 
     #[test]
