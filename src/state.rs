@@ -1,7 +1,7 @@
 use std::cell::RefCell;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, IsWindow, IsWindowVisible, HICON, WM_APP,
+    DestroyIcon, IsWindow, IsWindowVisible, PostMessageW, HICON, WM_APP,
 };
 
 use crate::config::Config;
@@ -267,16 +267,17 @@ pub fn try_with<R>(f: impl FnOnce(&mut AppState) -> R) -> Option<R> {
 /// borrowed during `EnumWindows` / shell / `SendMessageTimeoutW` calls, so
 /// re-entrant keyboard/mouse hook callbacks are never dropped.
 pub fn refresh_all_windows_unlocked() {
-    // Only icons this process owns can be kept; the others belong to windows
-    // that may change or destroy them. Copy identities rather than handles, as a
-    // re-entrant hook can close a window and free its icon while we enumerate.
+    // Copy identities rather than handles, as a re-entrant hook can close a
+    // window and free its icon while we enumerate.
     let known = try_with(|st| {
         if st.refreshing {
             return None;
         }
         st.refreshing = true;
-        let owned = st.all_windows.iter().filter(|w| w.icon_owned);
-        Some(owned.map(WindowInfo::id).collect::<Vec<_>>())
+        Some(crate::windows_enum::windows_with_reusable_icons(
+            &st.all_windows,
+            std::time::Instant::now(),
+        ))
     })
     .flatten();
     let Some(known) = known else {
@@ -293,7 +294,13 @@ pub fn refresh_all_windows_unlocked() {
         };
         let was_empty = st.windows.is_empty();
         let mut old = std::mem::take(&mut st.all_windows);
-        crate::windows_enum::reuse_icons(&mut fresh, &mut old);
+        if !crate::windows_enum::reuse_icons(&mut fresh, &mut old, &known) && !st.refresh_pending {
+            // That window is no longer known, so the next refresh loads its icon.
+            st.refresh_pending = true;
+            unsafe {
+                let _ = PostMessageW(Some(st.overlay), WM_HS_REFRESH, WPARAM(0), LPARAM(0));
+            }
+        }
         st.all_windows = st.sort_by_recency(fresh);
         st.apply_display_filter();
         if st.visible {
