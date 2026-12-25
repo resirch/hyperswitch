@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_BACK, VK_C, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP, VK_OEM_3,
 };
@@ -71,28 +72,46 @@ impl Config {
     }
 
     /// Load config from disk, creating a default file if it does not exist.
-    /// Any parse error falls back to defaults so the app always starts.
-    pub fn load_or_create() -> Config {
-        let path = Self::config_path();
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            match toml::from_str::<Config>(&text) {
-                Ok(cfg) => return cfg.sanitized(),
-                Err(_) => return Config::default(),
-            }
-        }
-
-        let cfg = Config::default();
-        let _ = cfg.save();
-        cfg
+    /// A file that cannot be read or parsed is an error, not defaults: the
+    /// caller must not act on settings the user did not choose.
+    pub fn load_or_create() -> io::Result<Config> {
+        Self::load_or_create_at(&Self::config_path())
     }
 
-    /// Write the current config to disk (best effort).
-    pub fn save(&self) -> std::io::Result<()> {
-        let dir = Self::config_dir();
-        std::fs::create_dir_all(&dir)?;
-        let text = toml::to_string_pretty(self)
-            .unwrap_or_else(|_| String::from("# failed to serialize config"));
-        std::fs::write(Self::config_path(), text)
+    fn load_or_create_at(path: &Path) -> io::Result<Config> {
+        match Self::read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let cfg = Config::default();
+                let _ = cfg.save_at(path);
+                Ok(cfg)
+            }
+            result => result,
+        }
+    }
+
+    fn read(path: &Path) -> io::Result<Config> {
+        let text = std::fs::read_to_string(path)?;
+        toml::from_str::<Config>(&text)
+            .map(Config::sanitized)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+
+    /// Write the current config to disk. Refuses to replace a file it cannot
+    /// read, so a typo never costs the user their other settings.
+    pub fn save(&self) -> io::Result<()> {
+        self.save_at(&Self::config_path())
+    }
+
+    fn save_at(&self, path: &Path) -> io::Result<()> {
+        match Self::read(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
+        std::fs::write(path, text)
     }
 
     /// Clamp / repair any out-of-range fields.
@@ -138,5 +157,43 @@ pub fn key_name_to_vk(name: &str) -> Option<VIRTUAL_KEY> {
         "down" => Some(VK_DOWN),
         "grave" | "backtick" | "tilde" => Some(VK_OEM_3),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str) -> PathBuf {
+        let name = format!("hyperswitch-test-{}-{name}", std::process::id());
+        std::env::temp_dir().join(name).join("config.toml")
+    }
+
+    #[test]
+    fn a_broken_file_is_reported_and_never_overwritten() {
+        let path = temp_file("broken");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let typo: &[u8] = b"run_on_startup = true\nicon_size = 6x4\n";
+        let not_utf8: &[u8] = b"run_on_startup = true\n# \xff\n";
+
+        for bytes in [typo, not_utf8] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(Config::load_or_create_at(&path).is_err());
+            assert!(Config::default().save_at(&path).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_missing_file_is_created_and_can_be_changed() {
+        let path = temp_file("missing");
+        let mut cfg = Config::load_or_create_at(&path).unwrap();
+        assert!(!cfg.run_on_startup);
+
+        cfg.run_on_startup = true;
+        cfg.save_at(&path).unwrap();
+        assert!(Config::load_or_create_at(&path).unwrap().run_on_startup);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
