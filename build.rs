@@ -9,11 +9,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
 
     let png = PathBuf::from("assets/icon.png");
-    if !png.exists() {
-        println!("cargo:warning=assets/icon.png not found; building without an icon");
-        return;
-    }
-
     let png_bytes = match std::fs::read(&png) {
         Ok(b) => b,
         Err(e) => {
@@ -58,18 +53,11 @@ fn main() {
         }
     }
 
-    let major: u16 = std::env::var("CARGO_PKG_VERSION_MAJOR")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let minor: u16 = std::env::var("CARGO_PKG_VERSION_MINOR")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let patch: u16 = std::env::var("CARGO_PKG_VERSION_PATCH")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    // Cargo always sets these.
+    let part = |name: &str| -> u16 { std::env::var(name).unwrap().parse().unwrap() };
+    let major = part("CARGO_PKG_VERSION_MAJOR");
+    let minor = part("CARGO_PKG_VERSION_MINOR");
+    let patch = part("CARGO_PKG_VERSION_PATCH");
     let version = ((major as u64) << 48)
         | ((minor as u64) << 32)
         | ((patch as u64) << 16)
