@@ -73,7 +73,7 @@ fn main() {
         }
 
         let config = Config::load_or_create();
-        let _ = startup::sync(config.run_on_startup);
+        startup::sync_in_background(config.run_on_startup);
         let auto_check_updates = config.auto_check_updates;
 
         if overlay::register_class().is_err() {
@@ -145,6 +145,7 @@ fn main() {
         remove_tray_icon(hwnd);
         hook::uninstall();
         win_event::uninstall();
+        startup::wait_for_background();
     }
 }
 
@@ -325,7 +326,7 @@ pub fn handle_command(hwnd: HWND, id: u32) {
     match id {
         ID_TRAY_RELOAD => {
             let cfg = Config::load_or_create();
-            let _ = startup::sync(cfg.run_on_startup);
+            startup::sync_in_background(cfg.run_on_startup);
             state::with(|st| st.config = cfg);
         }
         ID_TRAY_SHOW_TITLE => {
@@ -344,7 +345,7 @@ pub fn handle_command(hwnd: HWND, id: u32) {
             state::with(|st| {
                 st.config.run_on_startup = !st.config.run_on_startup;
                 let _ = st.config.save();
-                let _ = startup::sync(st.config.run_on_startup);
+                startup::sync_in_background(st.config.run_on_startup);
             });
         }
         ID_TRAY_EXIT => unsafe {
