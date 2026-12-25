@@ -16,6 +16,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::icon_draw::IconArtCache;
+
 /// One enumerated, alt-tab-able top-level window.
 #[derive(Clone)]
 pub struct WindowInfo {
@@ -24,6 +26,8 @@ pub struct WindowInfo {
     pub icon: HICON,
     /// True when this process owns `icon` and must call `DestroyIcon` on drop.
     pub icon_owned: bool,
+    /// Display-ready icon pixels, filled in the first time the icon is drawn.
+    pub art: IconArtCache,
 }
 
 /// Release icons created by shell APIs (`SHGetFileInfo`, image list, etc.).
@@ -59,6 +63,7 @@ extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
                     title,
                     icon,
                     icon_owned,
+                    art: IconArtCache::default(),
                 });
             }
         }
