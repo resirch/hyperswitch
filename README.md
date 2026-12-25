@@ -94,6 +94,7 @@ Requirements: Rust (stable) with the `x86_64-pc-windows-msvc` target (and
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) to build the installer).
 
 ```powershell
+cargo test
 cargo build --release
 iscc installer\hyperswitch.iss
 ```
