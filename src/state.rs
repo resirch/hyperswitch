@@ -14,7 +14,6 @@ pub const WM_HS_UPDATE: u32 = WM_APP + 2;
 pub const WM_HS_HIDE: u32 = WM_APP + 3;
 pub const WM_HS_COMMIT: u32 = WM_APP + 4;
 pub const WM_HS_TRAY: u32 = WM_APP + 5;
-pub const WM_HS_INIT: u32 = WM_APP + 6;
 pub const WM_HS_REFRESH: u32 = WM_APP + 7;
 
 /// Aggregate which modifier the configured reverse key refers to.
@@ -78,6 +77,37 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub fn new(overlay: HWND, config: Config) -> Self {
+        AppState {
+            overlay,
+            overlay_dpi: 96,
+            visible: false,
+            all_windows: Vec::new(),
+            windows: Vec::new(),
+            selected: 0,
+            pending_commit: None,
+            previous_foreground: None,
+            restore_previous_on_hide: false,
+            config,
+            recent_hwnds: Vec::new(),
+            refreshing: false,
+            refresh_pending: false,
+            rendering: false,
+            stale_icons: Vec::new(),
+            lctrl: false,
+            rctrl: false,
+            gctrl: false,
+            lalt: false,
+            ralt: false,
+            galt: false,
+            lwin: false,
+            rwin: false,
+            lshift: false,
+            rshift: false,
+            gshift: false,
+        }
+    }
+
     pub fn ctrl(&self) -> bool {
         self.lctrl || self.rctrl || self.gctrl
     }
