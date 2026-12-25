@@ -513,10 +513,9 @@ unsafe fn draw_layered(hwnd: HWND, snap: &RenderSnapshot) -> bool {
     // Draw icons with Lanczos downscale and proper alpha compositing so edges
     // stay smooth on the premultiplied translucent background.
     for (i, win) in snap.windows.iter().enumerate() {
-        let hicon = icon_draw::pick_icon_for_draw(win.icon, win.hwnd);
-        if !hicon.0.is_null() {
+        if let Some(icon) = win.art.pixels(win.icon, win.hwnd, icon_sz) {
             let x = layout.item_x(i);
-            icon_draw::draw_icon_smooth(px, width, height, x, top, hicon, icon_sz);
+            icon_draw::blend_rgba_over_premult(px, width, height, x, top, &icon);
         }
     }
 
@@ -775,6 +774,11 @@ pub extern "system" fn wnd_proc(
                 // Refresh live window list off the keyboard hook thread without
                 // holding STATE borrowed during enumeration.
                 state::refresh_all_windows_unlocked();
+                state::with(|st| {
+                    for w in &st.windows {
+                        w.art.forget_window_answer();
+                    }
+                });
 
                 match check_visible_and_modifiers() {
                     OverlayCheck::Skip => return LRESULT(0),

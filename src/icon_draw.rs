@@ -1,5 +1,8 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use image::{imageops::FilterType, Rgba, RgbaImage};
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -7,21 +10,64 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Higher values produce smoother anti-aliased edges at the display size.
 const RASTER_SIZE: i32 = 256;
 
+/// Finished pixels for one window's icon at one display size.
+struct IconArt {
+    size: i32,
+    /// True when the window was asked for its own icon, which it may change.
+    asked_window: bool,
+    /// None when no usable icon was found.
+    pixels: Option<Rc<RgbaImage>>,
+}
+
+/// Keeps a window's finished icon so moving the selection does not rasterize
+/// and resample every icon again. Clones share the same pixels, and holding
+/// pixels (not an `HICON`) means nothing here can outlive a destroyed handle.
+#[derive(Clone, Default)]
+pub struct IconArtCache(Rc<RefCell<Option<IconArt>>>);
+
+impl IconArtCache {
+    /// The finished icon, prepared only on first use or when `size` changed.
+    pub unsafe fn pixels(&self, cached: HICON, hwnd: HWND, size: i32) -> Option<Rc<RgbaImage>> {
+        if let Some(art) = self.0.borrow().as_ref().filter(|art| art.size == size) {
+            return art.pixels.clone();
+        }
+
+        // Not borrowed here: asking the window can run our hooks re-entrantly.
+        let (icon, asked_window) = pick_icon_for_draw(cached, hwnd);
+        let pixels = scaled_icon_pixels(icon, size).map(Rc::new);
+        *self.0.borrow_mut() = Some(IconArt {
+            size,
+            asked_window,
+            pixels: pixels.clone(),
+        });
+        pixels
+    }
+
+    /// Forget art that depended on the window's answer, so an app that changed
+    /// its icon is asked again the next time the switcher opens.
+    pub fn forget_window_answer(&self) {
+        let mut art = self.0.borrow_mut();
+        if art.as_ref().is_some_and(|a| a.asked_window) {
+            *art = None;
+        }
+    }
+}
+
 /// Pick the sharpest icon source: high-res cached jumbo icons for normal apps,
 /// small window-specific icons for games that would otherwise stamp tiny in a
-/// corner.
-pub unsafe fn pick_icon_for_draw(cached: HICON, hwnd: windows::Win32::Foundation::HWND) -> HICON {
+/// corner. The flag is true when the window itself was asked for an icon.
+unsafe fn pick_icon_for_draw(cached: HICON, hwnd: HWND) -> (HICON, bool) {
     if cached.0.is_null() {
-        return crate::windows_enum::get_window_icon_for_display(hwnd);
+        return (crate::windows_enum::get_window_icon_for_display(hwnd), true);
     }
 
     let cm = icon_max_dimension(cached);
     if cm == 0 {
         let window = crate::windows_enum::get_window_icon_for_display(hwnd);
         if window.0.is_null() || icon_max_dimension(window) == 0 {
-            return cached;
+            return (cached, true);
         }
-        return window;
+        return (window, true);
     }
 
     // Only query WM_GETICON when we might actually prefer the window's own
@@ -34,50 +80,43 @@ pub unsafe fn pick_icon_for_draw(cached: HICON, hwnd: windows::Win32::Foundation
         cm <= 64
     };
     if !need_window_icon {
-        return cached;
+        return (cached, false);
     }
 
     let window = crate::windows_enum::get_window_icon_for_display(hwnd);
     if window.0.is_null() {
-        return cached;
+        return (cached, true);
     }
 
     let wm = icon_max_dimension(window);
     if wm == 0 {
-        return cached;
+        return (cached, true);
     }
 
     if wm <= 48 {
-        return window;
+        return (window, true);
     }
 
-    cached
+    (cached, true)
 }
 
-/// Rasterize an HICON to RGBA, then resize with Lanczos and alpha-composite
-/// onto a premultiplied-ARGB destination buffer.
-pub unsafe fn draw_icon_smooth(
-    dest: &mut [u32],
-    dest_w: i32,
-    dest_h: i32,
-    x: i32,
-    y: i32,
-    icon: HICON,
-    size: i32,
-) {
+/// Rasterize an HICON to RGBA, then resize with Lanczos to the display size.
+unsafe fn scaled_icon_pixels(icon: HICON, size: i32) -> Option<RgbaImage> {
     if icon.0.is_null() || size <= 0 {
-        return;
+        return None;
     }
 
-    let Some(source) = rasterize_icon(icon, size) else {
-        return;
-    };
-    let resized = if source.width() == size as u32 && source.height() == size as u32 {
-        source
+    let source = rasterize_icon(icon, size)?;
+    if source.width() == size as u32 && source.height() == size as u32 {
+        Some(source)
     } else {
-        image::imageops::resize(&source, size as u32, size as u32, FilterType::Lanczos3)
-    };
-    blend_rgba_over_premult(dest, dest_w, dest_h, x, y, &resized);
+        Some(image::imageops::resize(
+            &source,
+            size as u32,
+            size as u32,
+            FilterType::Lanczos3,
+        ))
+    }
 }
 
 /// Upscale only when the native handle is smaller than the raster target.
@@ -290,7 +329,7 @@ fn content_bounds(img: &RgbaImage) -> (u32, u32, u32, u32) {
 
 /// Porter-Duff "over" composite of an unpremultiplied RGBA icon onto a
 /// premultiplied-ARGB destination.
-fn blend_rgba_over_premult(
+pub fn blend_rgba_over_premult(
     dest: &mut [u32],
     dest_w: i32,
     dest_h: i32,
@@ -353,6 +392,52 @@ fn blend_rgba_over_premult(
             let b = (out_b * out_a).round().clamp(0.0, 255.0) as u32;
 
             dest[idx] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: i32 = 80;
+
+    fn canvas() -> Vec<u32> {
+        vec![0xEB1D_1D1D; (W * W) as usize]
+    }
+
+    #[test]
+    fn cached_icon_draws_the_same_pixels_as_a_fresh_one() {
+        unsafe {
+            let icon = LoadIconW(None, IDI_APPLICATION).unwrap();
+            let cache = IconArtCache::default();
+            for size in [64, 48, 64] {
+                let mut fresh = canvas();
+                let pixels = scaled_icon_pixels(icon, size).unwrap();
+                blend_rgba_over_premult(&mut fresh, W, W, 8, 8, &pixels);
+                assert!(fresh != canvas());
+
+                for _ in 0..2 {
+                    let mut drawn = canvas();
+                    let pixels = cache.pixels(icon, HWND::default(), size).unwrap();
+                    blend_rgba_over_premult(&mut drawn, W, W, 8, 8, &pixels);
+                    assert!(drawn == fresh);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_answers_from_the_window_are_forgotten() {
+        for asked_window in [false, true] {
+            let cache = IconArtCache::default();
+            *cache.0.borrow_mut() = Some(IconArt {
+                size: 64,
+                asked_window,
+                pixels: None,
+            });
+            cache.clone().forget_window_answer();
+            assert_eq!(cache.0.borrow().is_none(), asked_window);
         }
     }
 }
