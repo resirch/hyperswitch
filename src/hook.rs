@@ -434,34 +434,7 @@ mod tests {
     use crate::config::Config;
 
     fn test_state() -> AppState {
-        AppState {
-            overlay: HWND(std::ptr::null_mut()),
-            overlay_dpi: 96,
-            visible: false,
-            all_windows: Vec::new(),
-            windows: Vec::new(),
-            selected: 0,
-            pending_commit: None,
-            previous_foreground: None,
-            restore_previous_on_hide: false,
-            config: Config::default(),
-            recent_hwnds: Vec::new(),
-            refreshing: false,
-            refresh_pending: false,
-            rendering: false,
-            stale_icons: Vec::new(),
-            lctrl: false,
-            rctrl: false,
-            gctrl: false,
-            lalt: false,
-            ralt: false,
-            galt: false,
-            lwin: false,
-            rwin: false,
-            lshift: false,
-            rshift: false,
-            gshift: false,
-        }
+        AppState::new(HWND(std::ptr::null_mut()), Config::default())
     }
 
     #[test]
