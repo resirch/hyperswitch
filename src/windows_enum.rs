@@ -17,9 +17,12 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// One enumerated, alt-tab-able top-level window.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct WindowInfo {
     pub hwnd: HWND,
+    /// Thread and process that created `hwnd`. Windows recycles handles, so
+    /// these tell a known window apart from a new one with the same handle.
+    pub owner: (u32, u32),
     pub title: String,
     pub icon: HICON,
     /// True when this process owns `icon` and must call `DestroyIcon` on drop.
@@ -37,25 +40,64 @@ pub fn free_window_icons(windows: &[WindowInfo]) {
     }
 }
 
-/// Enumerate all alt-tab-able windows in top-to-bottom Z-order.
-pub fn enumerate_windows() -> Vec<WindowInfo> {
-    let mut list: Vec<WindowInfo> = Vec::new();
-    let ptr = &mut list as *mut Vec<WindowInfo> as isize;
+struct Enumeration<'a> {
+    known: &'a [WindowId],
+    list: Vec<WindowInfo>,
+}
+
+/// Identity of a window: its handle plus the thread and process that own it.
+pub type WindowId = (HWND, (u32, u32));
+
+impl WindowInfo {
+    pub fn id(&self) -> WindowId {
+        (self.hwnd, self.owner)
+    }
+}
+
+/// Enumerate all alt-tab-able windows in top-to-bottom Z-order. Asking the
+/// shell for an icon takes milliseconds, so windows in `known` come back
+/// without one and the caller moves over the icon it already has.
+pub fn enumerate_windows(known: &[WindowId]) -> Vec<WindowInfo> {
+    let mut state = Enumeration {
+        known,
+        list: Vec::new(),
+    };
+    let ptr = &mut state as *mut Enumeration as isize;
     unsafe {
         let _ = EnumWindows(Some(enum_proc), LPARAM(ptr));
     }
-    list
+    state.list
+}
+
+/// Give each window in `fresh` the icon its entry in `old` already owns. What
+/// is left in `old` is no longer listed and can be freed.
+pub fn reuse_icons(fresh: &mut [WindowInfo], old: &mut Vec<WindowInfo>) {
+    for w in fresh.iter_mut().filter(|w| w.icon.0.is_null()) {
+        if let Some(pos) = old.iter().position(|o| o.icon_owned && o.id() == w.id()) {
+            let title = std::mem::take(&mut w.title);
+            *w = WindowInfo {
+                title,
+                ..old.swap_remove(pos)
+            };
+        }
+    }
 }
 
 extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     unsafe {
         if is_alt_tab_window(hwnd) {
-            let list = &mut *(lparam.0 as *mut Vec<WindowInfo>);
+            let state = &mut *(lparam.0 as *mut Enumeration);
             let title = get_window_title(hwnd);
             if !title.is_empty() {
-                let (icon, icon_owned) = get_window_icon_with_ownership(hwnd);
-                list.push(WindowInfo {
+                let owner = window_owner(hwnd);
+                let (icon, icon_owned) = if state.known.contains(&(hwnd, owner)) {
+                    (HICON::default(), false)
+                } else {
+                    get_window_icon_with_ownership(hwnd)
+                };
+                state.list.push(WindowInfo {
                     hwnd,
+                    owner,
                     title,
                     icon,
                     icon_owned,
@@ -64,6 +106,12 @@ extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         }
     }
     TRUE
+}
+
+unsafe fn window_owner(hwnd: HWND) -> (u32, u32) {
+    let mut pid = 0;
+    let tid = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    (tid, pid)
 }
 
 /// Return true when `hwnd` is a normal alt-tab target (visible, titled, etc.).
@@ -325,4 +373,43 @@ pub fn cursor_monitor() -> HMONITOR {
 /// The monitor that a window is (mostly) on.
 pub fn window_monitor(hwnd: HWND) -> HMONITOR {
     unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(hwnd: usize, pid: u32, title: &str, icon: usize) -> WindowInfo {
+        let mut w = WindowInfo::default();
+        w.hwnd = HWND(hwnd as *mut _);
+        w.owner = (1, pid);
+        w.title = title.into();
+        w.icon = HICON(icon as *mut _);
+        w.icon_owned = icon != 0;
+        w
+    }
+
+    #[test]
+    fn known_windows_keep_their_icon_and_take_the_new_title() {
+        let mut old = vec![window(1, 10, "old", 100), window(2, 20, "closed", 200)];
+        let mut fresh = vec![window(3, 30, "new", 300), window(1, 10, "renamed", 0)];
+        reuse_icons(&mut fresh, &mut old);
+
+        assert_eq!(fresh[0].icon.0 as usize, 300);
+        assert_eq!(fresh[1].icon.0 as usize, 100);
+        assert!(fresh[1].icon_owned);
+        assert_eq!(fresh[1].title, "renamed");
+        // Only the closed window is left for the caller to free.
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].icon.0 as usize, 200);
+    }
+
+    #[test]
+    fn a_recycled_handle_does_not_inherit_the_old_icon() {
+        let mut old = vec![window(1, 10, "old", 100)];
+        let mut fresh = vec![window(1, 11, "other app", 0)];
+        reuse_icons(&mut fresh, &mut old);
+        assert!(fresh[0].icon.0.is_null());
+        assert_eq!(old.len(), 1);
+    }
 }

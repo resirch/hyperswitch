@@ -267,20 +267,23 @@ pub fn try_with<R>(f: impl FnOnce(&mut AppState) -> R) -> Option<R> {
 /// borrowed during `EnumWindows` / shell / `SendMessageTimeoutW` calls, so
 /// re-entrant keyboard/mouse hook callbacks are never dropped.
 pub fn refresh_all_windows_unlocked() {
-    let entered = try_with(|st| {
+    // Only icons this process owns can be kept; the others belong to windows
+    // that may change or destroy them. Copy identities rather than handles, as a
+    // re-entrant hook can close a window and free its icon while we enumerate.
+    let known = try_with(|st| {
         if st.refreshing {
-            false
-        } else {
-            st.refreshing = true;
-            true
+            return None;
         }
+        st.refreshing = true;
+        let owned = st.all_windows.iter().filter(|w| w.icon_owned);
+        Some(owned.map(WindowInfo::id).collect::<Vec<_>>())
     })
-    .unwrap_or(false);
-    if !entered {
+    .flatten();
+    let Some(known) = known else {
         return;
-    }
+    };
 
-    let fresh = crate::windows_enum::enumerate_windows();
+    let mut fresh = crate::windows_enum::enumerate_windows(&known);
 
     let old_to_free = with(|st| {
         let prev_selected_hwnd = if st.visible {
@@ -289,7 +292,8 @@ pub fn refresh_all_windows_unlocked() {
             None
         };
         let was_empty = st.windows.is_empty();
-        let old = std::mem::take(&mut st.all_windows);
+        let mut old = std::mem::take(&mut st.all_windows);
+        crate::windows_enum::reuse_icons(&mut fresh, &mut old);
         st.all_windows = st.sort_by_recency(fresh);
         st.apply_display_filter();
         if st.visible {
