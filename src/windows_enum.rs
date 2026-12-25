@@ -155,7 +155,7 @@ fn get_window_icon_with_ownership(hwnd: HWND) -> (HICON, bool) {
     unsafe {
         // 1. High-res icon from the system image list (256px jumbo / 48px
         //    extra-large), downscaled cleanly by DrawIconEx.
-        if let Some(icon) = jumbo_exe_icon(hwnd) {
+        if let Some(icon) = exe_icon_with(hwnd, jumbo_exe_icon) {
             return (icon, true);
         }
 
@@ -188,7 +188,7 @@ fn get_window_icon_with_ownership(hwnd: HWND) -> (HICON, bool) {
         }
 
         // 4. The standard large process executable icon.
-        if let Some(icon) = exe_icon(hwnd) {
+        if let Some(icon) = exe_icon_with(hwnd, exe_icon) {
             return (icon, true);
         }
 
@@ -256,17 +256,31 @@ unsafe fn process_image_path(hwnd: HWND, buf: &mut [u16]) -> u32 {
     }
 }
 
-/// Fetch the largest available icon for the window's exe from the shell system
-/// image list (jumbo 256px, then extra-large 48px).
-unsafe fn jumbo_exe_icon(hwnd: HWND) -> Option<HICON> {
-    let mut buf = [0u16; 1024];
-    if process_image_path(hwnd, &mut buf) == 0 {
+/// Null-terminated exe path, as the shell icon functions expect it.
+type ExePath = [u16; 1024];
+
+/// Run a shell icon lookup for the window's exe. When the server of a network
+/// share is gone the shell can block for tens of seconds, and this thread also
+/// runs the global input hooks, so those lookups get a thread and a time limit.
+unsafe fn exe_icon_with(hwnd: HWND, lookup: unsafe fn(&ExePath) -> Option<HICON>) -> Option<HICON> {
+    let mut path = [0u16; 1024];
+    if process_image_path(hwnd, &mut path) == 0 {
         return None;
     }
+    if crate::network_icon::is_network_path(&path) {
+        let limit = crate::network_icon::TIMEOUT;
+        crate::network_icon::with_time_limit(limit, move || lookup(&path))
+    } else {
+        lookup(&path)
+    }
+}
 
+/// Fetch the largest available icon for the window's exe from the shell system
+/// image list (jumbo 256px, then extra-large 48px).
+unsafe fn jumbo_exe_icon(path: &ExePath) -> Option<HICON> {
     let mut info = SHFILEINFOW::default();
     let res = SHGetFileInfoW(
-        PWSTR(buf.as_mut_ptr()),
+        windows::core::PCWSTR(path.as_ptr()),
         FILE_FLAGS_AND_ATTRIBUTES(0),
         Some(&mut info),
         std::mem::size_of::<SHFILEINFOW>() as u32,
@@ -289,15 +303,10 @@ unsafe fn jumbo_exe_icon(hwnd: HWND) -> Option<HICON> {
     None
 }
 
-unsafe fn exe_icon(hwnd: HWND) -> Option<HICON> {
-    let mut buf = [0u16; 1024];
-    if process_image_path(hwnd, &mut buf) == 0 {
-        return None;
-    }
-
+unsafe fn exe_icon(path: &ExePath) -> Option<HICON> {
     let mut info = SHFILEINFOW::default();
     let res = SHGetFileInfoW(
-        PWSTR(buf.as_mut_ptr()),
+        windows::core::PCWSTR(path.as_ptr()),
         FILE_FLAGS_AND_ATTRIBUTES(0),
         Some(&mut info),
         std::mem::size_of::<SHFILEINFOW>() as u32,
