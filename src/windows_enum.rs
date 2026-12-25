@@ -16,8 +16,6 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::network_icon;
-
 /// One enumerated, alt-tab-able top-level window.
 #[derive(Clone)]
 pub struct WindowInfo {
