@@ -87,6 +87,8 @@ The overlay is always centered on the monitor under the mouse cursor. With
 windows on that same monitor.
 
 After editing the file, use the tray menu **Reload config** (no restart needed).
+If the file has a mistake, Hyperswitch says so and leaves the file and the sign-in
+task alone.
 
 ## Build from source
 
