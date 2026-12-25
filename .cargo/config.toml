@@ -1,0 +1,5 @@
+# The embedded manifest asks for administrator rights, so Windows refuses to
+# start the test binary from a normal shell ("os error 740"). This makes cargo
+# run it with the rights the shell already has. The built exe is unaffected.
+[env]
+__COMPAT_LAYER = "RunAsInvoker"
