@@ -13,7 +13,7 @@ mod updater;
 mod windows_enum;
 mod win_event;
 
-use windows::core::{w, PCWSTR};
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -53,9 +53,10 @@ where
 
 fn main() {
     if let Some(enabled) = parse_startup_cli_arg(std::env::args().skip(1)) {
-        let mut config = Config::load_or_create();
-        config.run_on_startup = enabled;
-        let _ = config.save();
+        if let Ok(mut config) = Config::load_or_create() {
+            config.run_on_startup = enabled;
+            let _ = config.save();
+        }
         let _ = startup::sync(enabled);
         return;
     }
@@ -76,8 +77,17 @@ fn main() {
             return;
         }
 
-        let config = Config::load_or_create();
-        startup::sync_in_background(config.run_on_startup);
+        let config = match Config::load_or_create() {
+            Ok(config) => {
+                startup::sync_in_background(config.run_on_startup);
+                config
+            }
+            // Leave the sign-in task alone: we do not know what the user wants.
+            Err(e) => {
+                show_config_error(&e);
+                Config::default()
+            }
+        };
         let auto_check_updates = config.auto_check_updates;
 
         if overlay::register_class().is_err() {
@@ -325,30 +335,57 @@ pub fn show_tray_menu(hwnd: HWND) {
     }
 }
 
+fn save_config(config: &Config) {
+    if let Err(e) = config.save() {
+        show_config_error(&e);
+    }
+}
+
+/// Tell the user their config file has a problem. Shown from its own thread
+/// because the caller's also runs the global input hooks.
+fn show_config_error(error: &std::io::Error) {
+    let text = format!(
+        "Hyperswitch could not use {}.\n\n{error}\n\nThe file was not changed. Fix it, then choose Reload config from the tray menu.",
+        Config::config_path().display()
+    );
+    let _ = std::thread::Builder::new()
+        .name("config-error".into())
+        .spawn(move || unsafe {
+            MessageBoxW(
+                None,
+                &HSTRING::from(text),
+                w!("Hyperswitch"),
+                MB_OK | MB_ICONWARNING | MB_SETFOREGROUND,
+            )
+        });
+}
+
 /// Handle a WM_COMMAND from the tray menu.
 pub fn handle_command(hwnd: HWND, id: u32) {
     match id {
-        ID_TRAY_RELOAD => {
-            let cfg = Config::load_or_create();
-            startup::sync_in_background(cfg.run_on_startup);
-            state::with(|st| st.config = cfg);
-        }
+        ID_TRAY_RELOAD => match Config::load_or_create() {
+            Ok(cfg) => {
+                startup::sync_in_background(cfg.run_on_startup);
+                state::with(|st| st.config = cfg);
+            }
+            Err(e) => show_config_error(&e),
+        },
         ID_TRAY_SHOW_TITLE => {
             state::with(|st| {
                 st.config.show_title = !st.config.show_title;
-                let _ = st.config.save();
+                save_config(&st.config);
             });
         }
         ID_TRAY_CURRENT_MONITOR => {
             state::with(|st| {
                 st.config.current_monitor_only = !st.config.current_monitor_only;
-                let _ = st.config.save();
+                save_config(&st.config);
             });
         }
         ID_TRAY_STARTUP => {
             state::with(|st| {
                 st.config.run_on_startup = !st.config.run_on_startup;
-                let _ = st.config.save();
+                save_config(&st.config);
                 startup::sync_in_background(st.config.run_on_startup);
             });
         }
