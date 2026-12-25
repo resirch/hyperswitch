@@ -66,8 +66,11 @@ fn main() {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
         }
 
-        // Single instance guard.
-        let _mutex = CreateMutexW(None, true, w!("Global\\HyperswitchSingleInstance"));
+        // Single instance guard. A non-elevated launch gets access denied, not
+        // "already exists", when the running instance is elevated.
+        let Ok(_mutex) = CreateMutexW(None, true, w!("Global\\HyperswitchSingleInstance")) else {
+            return;
+        };
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return;
         }
