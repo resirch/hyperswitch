@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_BACK, VK_C, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP, VK_OEM_3,
+    VIRTUAL_KEY, VK_BACK, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP, VK_OEM_3,
 };
 
 /// Persisted user configuration. Loaded from / created at
@@ -18,7 +18,7 @@ pub struct Config {
     pub hold_win: bool,
     /// Require Shift to be held as part of the activation hyperkey.
     pub hold_shift: bool,
-    /// Name of the key that advances the selection (e.g. "C").
+    /// Name of the key that advances the selection (e.g. "Tab").
     pub cycle_key: String,
     /// Name of the modifier that reverses cycling direction (e.g. "Shift").
     pub reverse_modifier: String,
@@ -40,11 +40,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            hold_ctrl: true,
+            hold_ctrl: false,
             hold_alt: true,
-            hold_win: true,
+            hold_win: false,
             hold_shift: false,
-            cycle_key: "C".to_string(),
+            cycle_key: "Tab".to_string(),
             reverse_modifier: "Shift".to_string(),
             opacity: 235,
             icon_size: 64,
@@ -127,7 +127,7 @@ impl Config {
 
     /// Virtual key code for the configured cycle key.
     pub fn cycle_vk(&self) -> VIRTUAL_KEY {
-        key_name_to_vk(&self.cycle_key).unwrap_or(VK_C)
+        key_name_to_vk(&self.cycle_key).unwrap_or(VK_TAB)
     }
 }
 
