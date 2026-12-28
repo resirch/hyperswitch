@@ -7,6 +7,7 @@ mod icon_draw;
 mod input;
 mod network_icon;
 mod overlay;
+mod settings;
 mod startup;
 mod state;
 mod updater;
@@ -35,6 +36,7 @@ const ID_TRAY_EXIT: u32 = 1002;
 const ID_TRAY_SHOW_TITLE: u32 = 1003;
 const ID_TRAY_CURRENT_MONITOR: u32 = 1004;
 const ID_TRAY_STARTUP: u32 = 1005;
+const ID_TRAY_SETTINGS: u32 = 1006;
 
 fn parse_startup_cli_arg<I, S>(args: I) -> Option<bool>
 where
@@ -124,6 +126,9 @@ fn main() {
         // Standard message loop.
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if settings::handle_dialog_message(&msg) {
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -221,7 +226,7 @@ fn remove_tray_icon(hwnd: HWND) {
     }
 }
 
-/// Show the tray right-click menu (Reload config / Exit).
+/// Show the tray right-click menu.
 pub fn show_tray_menu(hwnd: HWND) {
     unsafe {
         let menu = match CreatePopupMenu() {
@@ -240,6 +245,8 @@ pub fn show_tray_menu(hwnd: HWND) {
             .unwrap_or((true, false, false));
         let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
 
+        let _ = AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS as usize, w!("Settings..."));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(
             menu,
             MF_STRING | check(show_title),
@@ -281,6 +288,22 @@ pub fn show_tray_menu(hwnd: HWND) {
     }
 }
 
+/// Save and use the settings from the settings window. Returns false, after
+/// telling the user, if they could not be saved.
+pub fn apply_settings(config: Config) -> bool {
+    if let Err(e) = config.save() {
+        show_config_error(&e);
+        return false;
+    }
+    let startup_changed =
+        state::with(|st| st.config.run_on_startup != config.run_on_startup).unwrap_or(false);
+    if startup_changed {
+        startup::sync_in_background(config.run_on_startup);
+    }
+    state::with(|st| st.config = config);
+    true
+}
+
 fn save_config(config: &Config) {
     if let Err(e) = config.save() {
         show_config_error(&e);
@@ -309,6 +332,7 @@ fn show_config_error(error: &std::io::Error) {
 /// Handle a WM_COMMAND from the tray menu.
 pub fn handle_command(hwnd: HWND, id: u32) {
     match id {
+        ID_TRAY_SETTINGS => settings::open(),
         ID_TRAY_RELOAD => match Config::load_or_create() {
             Ok(cfg) => {
                 startup::sync_in_background(cfg.run_on_startup);
@@ -336,6 +360,7 @@ pub fn handle_command(hwnd: HWND, id: u32) {
             });
         }
         ID_TRAY_EXIT => unsafe {
+            settings::close();
             let _ = DestroyWindow(hwnd);
         },
         _ => {}

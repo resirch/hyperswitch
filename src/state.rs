@@ -1,5 +1,9 @@
 use std::cell::RefCell;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
+    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, IsWindow, IsWindowVisible, PostMessageW, HICON, WM_APP,
 };
@@ -16,13 +20,35 @@ pub const WM_HS_COMMIT: u32 = WM_APP + 4;
 pub const WM_HS_TRAY: u32 = WM_APP + 5;
 pub const WM_HS_REFRESH: u32 = WM_APP + 7;
 
-/// Aggregate which modifier the configured reverse key refers to.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A modifier, without left and right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModKind {
     Ctrl,
     Alt,
     Win,
     Shift,
+}
+
+impl ModKind {
+    pub fn from_name(name: &str) -> Option<ModKind> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => Some(ModKind::Ctrl),
+            "alt" | "menu" => Some(ModKind::Alt),
+            "win" | "windows" | "super" => Some(ModKind::Win),
+            "shift" => Some(ModKind::Shift),
+            _ => None,
+        }
+    }
+
+    pub fn from_vk(vk: u32) -> Option<ModKind> {
+        match VIRTUAL_KEY(vk as u16) {
+            VK_CONTROL | VK_LCONTROL | VK_RCONTROL => Some(ModKind::Ctrl),
+            VK_MENU | VK_LMENU | VK_RMENU => Some(ModKind::Alt),
+            VK_LWIN | VK_RWIN => Some(ModKind::Win),
+            VK_SHIFT | VK_LSHIFT | VK_RSHIFT => Some(ModKind::Shift),
+            _ => None,
+        }
+    }
 }
 
 /// All shared, single-threaded application state. The low-level keyboard hook
@@ -74,6 +100,8 @@ pub struct AppState {
     pub lshift: bool,
     pub rshift: bool,
     pub gshift: bool,
+    /// The configured `hold_key` is held.
+    pub hold_key_down: bool,
 }
 
 impl AppState {
@@ -105,6 +133,7 @@ impl AppState {
             lshift: false,
             rshift: false,
             gshift: false,
+            hold_key_down: false,
         }
     }
 
@@ -121,21 +150,23 @@ impl AppState {
         self.lshift || self.rshift || self.gshift
     }
 
-    /// Are all configured hold-modifiers currently held?
+    /// Are all configured hold-modifiers, or the hold key, currently held?
     pub fn all_hold_mods_down(&self) -> bool {
         let c = &self.config;
-        (!c.hold_ctrl || self.ctrl())
-            && (!c.hold_alt || self.alt())
-            && (!c.hold_win || self.win())
-            && (!c.hold_shift || self.shift())
-            // at least one modifier must be configured to avoid accidental fire
-            && (c.hold_ctrl || c.hold_alt || c.hold_win || c.hold_shift)
+        self.hold_key_down
+            || ((!c.hold_ctrl || self.ctrl())
+                && (!c.hold_alt || self.alt())
+                && (!c.hold_win || self.win())
+                && (!c.hold_shift || self.shift())
+                // at least one modifier must be configured to avoid accidental fire
+                && (c.hold_ctrl || c.hold_alt || c.hold_win || c.hold_shift))
     }
 
-    /// Do any of the configured hold-modifiers remain held?
+    /// Do any of the configured hold-modifiers, or the hold key, remain held?
     pub fn any_hold_mod_held(&self) -> bool {
         let c = &self.config;
-        (c.hold_ctrl && self.ctrl())
+        self.hold_key_down
+            || (c.hold_ctrl && self.ctrl())
             || (c.hold_alt && self.alt())
             || (c.hold_win && self.win())
             || (c.hold_shift && self.shift())
@@ -143,22 +174,12 @@ impl AppState {
 
     /// Is the configured reverse modifier currently held?
     pub fn reverse_held(&self) -> bool {
-        match self.reverse_kind() {
+        match ModKind::from_name(&self.config.reverse_modifier) {
             Some(ModKind::Ctrl) => self.ctrl(),
             Some(ModKind::Alt) => self.alt(),
             Some(ModKind::Win) => self.win(),
             Some(ModKind::Shift) => self.shift(),
             None => false,
-        }
-    }
-
-    fn reverse_kind(&self) -> Option<ModKind> {
-        match self.config.reverse_modifier.trim().to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => Some(ModKind::Ctrl),
-            "alt" | "menu" => Some(ModKind::Alt),
-            "win" | "windows" | "super" => Some(ModKind::Win),
-            "shift" => Some(ModKind::Shift),
-            _ => None,
         }
     }
 

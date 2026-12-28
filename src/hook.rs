@@ -5,7 +5,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::focus;
 use crate::input;
-use crate::state::{self, AppState};
+use crate::settings;
+use crate::state::{self, AppState, ModKind};
 use crate::windows_enum::{self, close_window};
 
 thread_local! {
@@ -51,7 +52,9 @@ extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
 
-            if (is_down || is_up) && handle_key(vk, is_down, is_up) {
+            if (is_down || is_up)
+                && (settings::on_key(vk, is_down) || handle_key(vk, is_down, is_up))
+            {
                 return LRESULT(1);
             }
         }
@@ -308,11 +311,16 @@ pub fn sync_modifiers_from_os(st: &mut AppState) {
         st.lshift = async_key_down(VK_LSHIFT);
         st.rshift = async_key_down(VK_RSHIFT);
         st.gshift = !st.lshift && !st.rshift && async_key_down(VK_SHIFT);
+
+        st.hold_key_down = st.config.hold_vk().is_some_and(|vk| async_key_down(vk));
     }
 }
 
 fn update_modifier(st: &mut AppState, vk: u32, is_down: bool) {
     let key = VIRTUAL_KEY(vk as u16);
+    if st.config.hold_vk() == Some(key) {
+        st.hold_key_down = is_down;
+    }
     match key {
         VK_LCONTROL => {
             st.lctrl = is_down;
@@ -383,50 +391,18 @@ fn update_modifier(st: &mut AppState, vk: u32, is_down: bool) {
     }
 }
 
-fn is_modifier_vk(vk: u32) -> bool {
-    matches!(
-        VIRTUAL_KEY(vk as u16),
-        VK_LCONTROL
-            | VK_RCONTROL
-            | VK_CONTROL
-            | VK_LMENU
-            | VK_RMENU
-            | VK_MENU
-            | VK_LWIN
-            | VK_RWIN
-            | VK_LSHIFT
-            | VK_RSHIFT
-            | VK_SHIFT
-    )
-}
-
 /// True when a key down should dismiss the overlay without committing so another
-/// hyperkey chord can run (cycle/navigation/reverse-modifier keys are excluded).
+/// hyperkey chord can run (cycle/navigation/modifier keys are excluded,
+/// and so is the hold key, which auto-repeats while it is held).
 fn should_cancel_on_other_key(st: &AppState, vk: u32, cycle: u32) -> bool {
-    if vk == cycle || is_modifier_vk(vk) || is_reverse_modifier_vk(st, vk) {
+    let is_hold_key = st.config.hold_vk().is_some_and(|k| k.0 as u32 == vk);
+    if vk == cycle || is_hold_key || ModKind::from_vk(vk).is_some() {
         return false;
     }
     !matches!(
         VIRTUAL_KEY(vk as u16),
         VK_TAB | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_ESCAPE
     )
-}
-
-fn is_reverse_modifier_vk(st: &AppState, vk: u32) -> bool {
-    let key = VIRTUAL_KEY(vk as u16);
-    match st
-        .config
-        .reverse_modifier
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "ctrl" | "control" => matches!(key, VK_CONTROL | VK_LCONTROL | VK_RCONTROL),
-        "alt" | "menu" => matches!(key, VK_MENU | VK_LMENU | VK_RMENU),
-        "win" | "windows" | "super" => matches!(key, VK_LWIN | VK_RWIN),
-        "shift" => matches!(key, VK_SHIFT | VK_LSHIFT | VK_RSHIFT),
-        _ => false,
-    }
 }
 
 #[cfg(test)]
@@ -505,5 +481,30 @@ mod tests {
         update_modifier(&mut st, VK_MENU.0 as u32, false);
         update_modifier(&mut st, VK_LWIN.0 as u32, false);
         assert!(!st.any_hold_mod_held());
+    }
+
+    #[test]
+    fn the_hold_key_works_without_modifiers_and_its_repeat_does_not_cancel() {
+        const F24: u32 = 0x87;
+        let mut st = test_state();
+        update_modifier(&mut st, F24, true);
+        assert!(!st.all_hold_mods_down(), "off until configured");
+
+        st.config.hold_key = "F24".to_string();
+        update_modifier(&mut st, F24, true);
+        assert!(st.all_hold_mods_down());
+        assert!(st.any_hold_mod_held());
+        let cycle = VK_C.0 as u32;
+        assert!(!should_cancel_on_other_key(&st, F24, cycle));
+        assert!(should_cancel_on_other_key(&st, VK_T.0 as u32, cycle));
+
+        update_modifier(&mut st, F24, false);
+        assert!(!st.any_hold_mod_held());
+
+        // The modifiers still work next to it.
+        for vk in [VK_LCONTROL, VK_LMENU, VK_LWIN] {
+            update_modifier(&mut st, vk.0 as u32, true);
+        }
+        assert!(st.all_hold_mods_down());
     }
 }

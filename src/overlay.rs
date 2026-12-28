@@ -857,6 +857,8 @@ pub extern "system" fn wnd_proc(
                 let event = (lparam.0 & 0xFFFF) as u32;
                 if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                     crate::show_tray_menu(hwnd);
+                } else if event == WM_LBUTTONDBLCLK {
+                    crate::settings::open();
                 }
                 LRESULT(0)
             }

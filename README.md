@@ -15,9 +15,11 @@ privileges so it can switch away from elevated windows such as Task Manager.
 
 ## Usage
 
-Only one instance runs at a time. Right-click the tray icon to toggle **Show
-title**, **Current monitor only**, and **Run on startup** (saved to the config
-file), or to **Reload config** and **Exit**.
+Only one instance runs at a time. Double-click the tray icon, or right-click it
+and choose **Settings...**, to change the keys and other options: click a key box
+and press the key(s) you want. The same menu has **Show title**, **Current monitor
+only** and **Run on startup** (saved to the config file), **Reload config** and
+**Exit**.
 
 Default controls:
 
@@ -71,6 +73,7 @@ Options:
 | `hold_alt` | bool | true | Require Alt as part of the activation modifiers. |
 | `hold_win` | bool | false | Require Win as part of the activation modifiers. |
 | `hold_shift` | bool | false | Require Shift as part of the activation modifiers. |
+| `hold_key` | string | "" | One key that can be held instead of the modifiers, for example `F13`. |
 | `cycle_key` | string | "Tab" | Key that advances the selection. |
 | `reverse_modifier` | string | "Shift" | Modifier that reverses cycling direction. |
 | `opacity` | int | 235 | Background translucency, 0 - 255 (icons stay sharp). |
@@ -80,13 +83,14 @@ Options:
 | `run_on_startup` | bool | false | Start Hyperswitch at sign-in (managed logon task). |
 | `auto_check_updates` | bool | true | Check GitHub releases on launch and prompt to update. |
 
-`cycle_key` accepts a single letter or digit, or one of: `Tab`, `Space`,
-`Backspace`, `Left`, `Right`, `Up`, `Down`, `Grave`.
+`cycle_key` and `hold_key` accept a single letter or digit, `F1` to `F24`, or one
+of: `Tab`, `Space`, `Backspace`, `Left`, `Right`, `Up`, `Down`, `Grave`.
 
 ### Changing the shortcut
 
-Set the `hold_*` modifiers and `cycle_key`. For example, `Ctrl+Alt+Win+C`, which
-was the default up to version 0.2.2:
+Use **Settings...** in the tray menu, or set the `hold_*` modifiers and `cycle_key`
+in the config file. For example, `Ctrl+Alt+Win+C`, which was the default up to
+version 0.2.2:
 
 ```toml
 hold_ctrl = true
@@ -103,7 +107,8 @@ The overlay is always centered on the monitor under the mouse cursor. With
 `current_monitor_only = true`, the window list is additionally limited to
 windows on that same monitor.
 
-After editing the file, use the tray menu **Reload config** (no restart needed).
+The settings window covers all of these. After editing the file by
+hand, use the tray menu **Reload config** (no restart needed).
 If the file has a mistake, Hyperswitch says so and leaves the file and the sign-in
 task alone.
 
