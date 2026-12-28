@@ -2,7 +2,7 @@
 name = "hyperswitch"
 version = "0.2.2"
 edition = "2021"
-description = "A minimal, fast Windows 11 Alt+Tab-style app switcher that commits on hyperkey release."
+description = "A minimal, fast Windows 11 Alt+Tab-style app switcher that commits on modifier release."
 
 [[bin]]
 name = "hyperswitch"
