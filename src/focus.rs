@@ -9,13 +9,28 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
 
-/// Tag passed in `dwExtraInfo` for our synthetic ALT nudge so the low-level
+/// Tag passed in `dwExtraInfo` for our synthetic key events so the low-level
 /// keyboard hook ignores our own injected events instead of mutating modifier
 /// tracking.
 pub const SYNTHETIC_KEY_EXTRA_INFO: usize = 0x4853_594E;
 
 unsafe fn async_key_down(vk: VIRTUAL_KEY) -> bool {
     (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0
+}
+
+/// Virtual key code that Windows leaves unassigned, so no app reacts to it.
+const VK_UNASSIGNED: u8 = 0xE8;
+
+/// Tap a key that does nothing while the hold modifiers are down. The focused
+/// app never sees the cycle key because the hook swallows it, so without this a
+/// quick Alt+Tab looks like a lone Alt tap and opens the app's menu bar (or the
+/// Start menu, when Win is the only modifier).
+pub fn mask_modifier_tap() {
+    unsafe {
+        for flags in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+            keybd_event(VK_UNASSIGNED, 0, flags, SYNTHETIC_KEY_EXTRA_INFO);
+        }
+    }
 }
 
 /// Relax Windows' foreground lock with a synthetic ALT event without clearing

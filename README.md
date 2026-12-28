@@ -1,9 +1,9 @@
 # Hyperswitch
 
 A minimal, fast Windows 11 Alt+Tab-style app switcher written in Rust. It runs
-in the background, shows an overlay when you hold configurable modifiers and
-press the cycle key, and focuses the selected window when those modifiers are
-released.
+in the background, replaces the built-in Alt+Tab switcher with its own overlay,
+and focuses the selected window when you release `Alt`. The shortcut is
+configurable.
 
 ## Install
 
@@ -21,21 +21,22 @@ file), or to **Reload config** and **Exit**.
 
 Default controls:
 
-- Hold your modifiers (default `Ctrl+Alt+Win`) and tap `C` to show the overlay
-  and move forward through windows.
-- Hold `Shift` while tapping `C` to move backward.
-- `Tab` and arrow keys also cycle while the overlay is visible.
+- Hold `Alt` and tap `Tab` to show the overlay and move forward through windows.
+- With the overlay open, hold `Shift` while tapping `Tab` to move backward.
+- Arrow keys also cycle while the overlay is visible.
 - `Esc` cancels without changing focus.
-- Press any other key while the overlay is open (for example `Space` for another
-  hyperkey shortcut) to cancel without switching; the key is passed through.
-- Release the held modifiers to commit and focus the selected window.
+- Press any other key while the overlay is open to cancel without switching; the
+  key is passed through.
+- Release `Alt` to commit and focus the selected window.
 
-A quick tap-and-release behaves like classic Alt+Tab, jumping to the previously
-focused window.
+A quick tap-and-release jumps to the previously focused window.
+
+The built-in Windows switcher comes back when you exit Hyperswitch or
+[choose another shortcut](#changing-the-shortcut).
 
 ### Mouse (while the overlay is visible)
 
-- Hover an icon to select it; release the held modifiers to switch to it.
+- Hover an icon to select it; release `Alt` to switch to it.
 - Left-click an icon to select and switch to that window immediately.
 - Middle-click an icon to close that window (the overlay stays open so you can
   close several in a row).
@@ -66,11 +67,11 @@ Options:
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `hold_ctrl` | bool | true | Require Ctrl as part of the activation modifiers. |
+| `hold_ctrl` | bool | false | Require Ctrl as part of the activation modifiers. |
 | `hold_alt` | bool | true | Require Alt as part of the activation modifiers. |
-| `hold_win` | bool | true | Require Win as part of the activation modifiers. |
+| `hold_win` | bool | false | Require Win as part of the activation modifiers. |
 | `hold_shift` | bool | false | Require Shift as part of the activation modifiers. |
-| `cycle_key` | string | "C" | Key that advances the selection. |
+| `cycle_key` | string | "Tab" | Key that advances the selection. |
 | `reverse_modifier` | string | "Shift" | Modifier that reverses cycling direction. |
 | `opacity` | int | 235 | Background translucency, 0 - 255 (icons stay sharp). |
 | `icon_size` | int | 64 | Icon edge length in pixels (clamped to 16-256). |
@@ -81,6 +82,22 @@ Options:
 
 `cycle_key` accepts a single letter or digit, or one of: `Tab`, `Space`,
 `Backspace`, `Left`, `Right`, `Up`, `Down`, `Grave`.
+
+### Changing the shortcut
+
+Set the `hold_*` modifiers and `cycle_key`. For example, `Ctrl+Alt+Win+C`, which
+was the default up to version 0.2.2:
+
+```toml
+hold_ctrl = true
+hold_alt = true
+hold_win = true
+cycle_key = "C"
+```
+
+Updating Hyperswitch keeps the shortcut in your existing config file. To switch
+an older install to Alt+Tab, set `hold_ctrl = false`, `hold_win = false` and
+`cycle_key = "Tab"`.
 
 The overlay is always centered on the monitor under the mouse cursor. With
 `current_monitor_only = true`, the window list is additionally limited to

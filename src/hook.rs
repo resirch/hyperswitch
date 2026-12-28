@@ -202,6 +202,7 @@ fn handle_key(vk: u32, is_down: bool, is_up: bool) -> bool {
                     st.pending_commit = None;
                     st.selected = if st.windows.len() > 1 { 1 } else { 0 };
                     st.visible = true;
+                    focus::mask_modifier_tap();
                     unsafe {
                         input::unlock_cursor();
                     }
@@ -437,6 +438,30 @@ mod tests {
         AppState::new(HWND(std::ptr::null_mut()), Config::default())
     }
 
+    /// State with Ctrl+Alt+Win as the hold modifiers.
+    fn hyperkey_state() -> AppState {
+        let config = Config {
+            hold_ctrl: true,
+            hold_alt: true,
+            hold_win: true,
+            ..Config::default()
+        };
+        AppState::new(HWND(std::ptr::null_mut()), config)
+    }
+
+    #[test]
+    fn default_shortcut_is_alt_tab() {
+        let mut st = test_state();
+        assert_eq!(st.config.cycle_vk(), VK_TAB);
+        assert!(!st.all_hold_mods_down());
+
+        update_modifier(&mut st, VK_LMENU.0 as u32, true);
+        assert!(st.all_hold_mods_down());
+
+        update_modifier(&mut st, VK_LMENU.0 as u32, false);
+        assert!(!st.any_hold_mod_held());
+    }
+
     #[test]
     fn generic_alt_down_does_not_stick_right_alt_after_left_alt_release() {
         let mut st = test_state();
@@ -451,7 +476,7 @@ mod tests {
 
     #[test]
     fn left_and_right_modifiers_release_independently() {
-        let mut st = test_state();
+        let mut st = hyperkey_state();
         update_modifier(&mut st, VK_LCONTROL.0 as u32, true);
         update_modifier(&mut st, VK_RCONTROL.0 as u32, true);
         update_modifier(&mut st, VK_LMENU.0 as u32, true);
@@ -470,7 +495,7 @@ mod tests {
 
     #[test]
     fn generic_modifiers_activate_and_release_cleanly() {
-        let mut st = test_state();
+        let mut st = hyperkey_state();
         update_modifier(&mut st, VK_CONTROL.0 as u32, true);
         update_modifier(&mut st, VK_MENU.0 as u32, true);
         update_modifier(&mut st, VK_LWIN.0 as u32, true);
